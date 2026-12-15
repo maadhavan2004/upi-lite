@@ -5,9 +5,10 @@ import { MobilePayDialog } from './components/MobilePayDialog';
 import { DesktopQrPlaceholder } from './components/DesktopQrPlaceholder';
 import { DeviceModeToggle } from './components/DeviceModeToggle';
 import { PayeeInfoModal } from './components/PayeeInfoModal';
-import { DebugPanel } from './components/DebugPanel';
+import { LabPanel } from './components/LabPanel';
 import { Zap, Info } from 'lucide-react';
 import { PAYEE_CONFIG } from './config/payee';
+import { resolveActiveVariant } from './utils/upiBuilder';
 
 export function App() {
   const [amount, setAmount] = useState<string>('');
@@ -17,9 +18,11 @@ export function App() {
   const [detectedIsMobile, setDetectedIsMobile] = useState<boolean>(true);
   const [showInfoModal, setShowInfoModal] = useState<boolean>(false);
 
-  const isDebugMode =
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('debug') === '1';
+  const searchParams =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const isLabMode =
+    searchParams?.get('debug') === '1' || searchParams?.get('lab') === '1';
+  const activeVariant = resolveActiveVariant();
 
   useEffect(() => {
     document.title = `UPI Lite — ${PAYEE_CONFIG.payeeName}`;
@@ -103,6 +106,7 @@ export function App() {
             setAmount={setAmount}
             note={note}
             setNote={setNote}
+            activeVariant={activeVariant}
           />
         ) : (
           <DesktopQrPlaceholder
@@ -112,11 +116,12 @@ export function App() {
             setNote={setNote}
             withoutAmount={withoutAmount}
             setWithoutAmount={setWithoutAmount}
+            activeVariant={activeVariant}
           />
         )}
 
-        {isDebugMode && (
-          <DebugPanel amount={amount} note={note} />
+        {isLabMode && (
+          <LabPanel amount={amount} note={note} activeVariant={activeVariant} />
         )}
       </main>
 
@@ -136,7 +141,7 @@ export function App() {
         isOpen={showInfoModal}
         onClose={() => setShowInfoModal(false)}
         amount={amount}
-        includeAmount={!withoutAmount}
+        activeVariant={withoutAmount ? 'V0' : activeVariant}
       />
     </div>
   );

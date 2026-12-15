@@ -1,22 +1,33 @@
 // src/utils/upiBuilder.ts
-import { PAYEE_CONFIG } from '../config/payee';
-import type { PayeeConfig, PayeeMode, TargetPlatform, UpiAppId, UpiAppOption } from '../types/payment';
+import { DEFAULT_VARIANT, PAYEE_CONFIG } from '../config/payee';
+import type {
+  PayeeConfig,
+  PayeeMode,
+  TargetPlatform,
+  UpiAppId,
+  UpiAppOption,
+  UpiVariantFlags,
+  VariantId,
+} from '../types/payment';
 
 export const VPA_REGEX = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$/;
 export const NOTE_REGEX = /^[a-zA-Z0-9 .,-]{1,50}$/;
 export const MCC_REGEX = /^\d{4}$/;
 
-export interface UpiUriParams {
+export interface RawQueryEntry {
+  key: string;
+  rawValue: string;
+}
+
+export interface BuildUpiUriOptions {
   amount?: string | number;
   note?: string;
-  includeAmount?: boolean; // default TRUE
-  includeNote?: boolean;   // default FALSE
-  includeTr?: boolean;     // default: TRUE only in valid merchant mode
-  tr?: string;
   payeeVpa?: string;
   payeeName?: string;
-  merchantCode?: string;
+  qrPayload?: string;
   mode?: PayeeMode;
+  merchantCode?: string;
+  tr?: string;
 }
 
 export interface UpiValidationResult {
@@ -24,11 +35,126 @@ export interface UpiValidationResult {
   error?: string;
 }
 
+export const UPI_VARIANTS: Record<VariantId, UpiVariantFlags> = {
+  V0: {
+    id: 'V0',
+    name: 'official, no amount',
+    description: 'Control: exact official QR payload without am or cu',
+    useOfficialBase: true,
+    rawAt: true,
+    keepAid: true,
+    includeCu: false,
+    includeAmount: false,
+    includeNote: false,
+  },
+  V1: {
+    id: 'V1',
+    name: 'official + am',
+    description: 'Official QR payload with am=<x.xx> appended',
+    useOfficialBase: true,
+    rawAt: true,
+    keepAid: true,
+    includeCu: false,
+    includeAmount: true,
+    includeNote: false,
+  },
+  V2: {
+    id: 'V2',
+    name: 'official + am + cu',
+    description: 'Official QR payload + am=<x.xx> + cu=INR',
+    useOfficialBase: true,
+    rawAt: true,
+    keepAid: true,
+    includeCu: true,
+    includeAmount: true,
+    includeNote: false,
+  },
+  V3: {
+    id: 'V3',
+    name: 'no aid + am + cu, raw @',
+    description: 'Rebuilt pa/pn with raw @, no aid, am, cu=INR',
+    useOfficialBase: false,
+    rawAt: true,
+    keepAid: false,
+    includeCu: true,
+    includeAmount: true,
+    includeNote: false,
+  },
+  V4: {
+    id: 'V4',
+    name: 'legacy (current behaviour)',
+    description: 'Comparison baseline: %40 in pa, pn, cu=INR, am',
+    useOfficialBase: false,
+    rawAt: false,
+    keepAid: false,
+    includeCu: true,
+    includeAmount: true,
+    includeNote: false,
+  },
+  V5: {
+    id: 'V5',
+    name: 'V2 + note',
+    description: 'Official QR payload + am + cu=INR + tn',
+    useOfficialBase: true,
+    rawAt: true,
+    keepAid: true,
+    includeCu: true,
+    includeAmount: true,
+    includeNote: true,
+  },
+};
+
+export const VARIANT_IDS: VariantId[] = ['V0', 'V1', 'V2', 'V3', 'V4', 'V5'];
+
 let trSequenceCounter = 0;
 
 /**
+ * Resolves the active variant from a URL query string (?v=V0..V5), defaulting to DEFAULT_VARIANT.
+ */
+export function resolveActiveVariant(search?: string): VariantId {
+  const query =
+    search !== undefined
+      ? search
+      : typeof window !== 'undefined'
+      ? window.location.search
+      : '';
+  const raw = new URLSearchParams(query).get('v')?.trim().toUpperCase();
+  if (raw && raw in UPI_VARIANTS) {
+    return raw as VariantId;
+  }
+  return DEFAULT_VARIANT;
+}
+
+/**
+ * Custom query splitter (does NOT use URLSearchParams re-serialization) so original values
+ * like raw `@` in `pa`, `%20` in `pn`, and `aid` are preserved byte-for-byte in original order.
+ */
+export function parseRawUpiPayload(qrPayload: string): RawQueryEntry[] {
+  const trimmed = qrPayload.trim();
+  if (!trimmed.startsWith('upi://pay?')) {
+    throw new Error('Invalid qrPayload: must start with "upi://pay?"');
+  }
+  const query = trimmed.slice('upi://pay?'.length);
+  if (!query) return [];
+
+  const entries: RawQueryEntry[] = [];
+  for (const segment of query.split('&')) {
+    if (!segment) continue;
+    const eqIdx = segment.indexOf('=');
+    if (eqIdx === -1) {
+      entries.push({ key: segment, rawValue: '' });
+    } else {
+      entries.push({
+        key: segment.slice(0, eqIdx),
+        rawValue: segment.slice(eqIdx + 1),
+      });
+    }
+  }
+  return entries;
+}
+
+/**
  * Checks whether a live keystroke amount string is permissible in the numeric input.
- * Allows empty string and intermediate decimal typing (e.g. "50.").
  */
 export function isValidAmountString(val: string): boolean {
   if (val === '') return true;
@@ -36,7 +162,7 @@ export function isValidAmountString(val: string): boolean {
 }
 
 /**
- * Validates and normalizes an amount to NPCI 2-decimal format ("0.01"–"100000.00").
+ * Validates and normalizes an amount to 2-decimal format ("0.01"–"100000.00").
  * Returns empty string for invalid, out-of-range, or >2 decimal inputs.
  */
 export function sanitizeAmount(val: string | number): string {
@@ -127,11 +253,10 @@ export function checkNoteValidity(note: string): UpiValidationResult {
 }
 
 /**
- * Generates a unique client-side transaction reference per payment attempt.
- * Strictly alphanumeric and <= 35 characters.
+ * Generates a unique client-side transaction reference per payment attempt (alphanumeric, <= 35 chars).
  */
 export function generateClientTr(): string {
-  trSequenceCounter = (trSequenceCounter + 1) % 1679616; // 36^4
+  trSequenceCounter = (trSequenceCounter + 1) % 1679616;
   const ts = Date.now().toString(36).toUpperCase();
   const seq = trSequenceCounter.toString(36).toUpperCase().padStart(4, '0');
   const rand =
@@ -156,20 +281,19 @@ export function resolvePayeeModeAndMc(config: Pick<PayeeConfig, 'mode' | 'mercha
   if (requestedMode === 'merchant') {
     if (!rawMc) {
       console.error(
-        '[UPI-Lite] PAYEE_CONFIG.mode is set to "merchant" but PAYEE_CONFIG.merchantCode is missing. Falling back to personal UPI behaviour (omitting mc and auto-tr).'
+        '[UPI-Lite] PAYEE_CONFIG.mode is set to "merchant" but PAYEE_CONFIG.merchantCode is missing. Falling back to personal UPI behaviour (omitting mc and tr).'
       );
       return { effectiveMode: 'personal', merchantCode: undefined };
     }
     if (!MCC_REGEX.test(rawMc)) {
       console.error(
-        `[UPI-Lite] PAYEE_CONFIG.merchantCode "${rawMc}" is not a valid 4-digit MCC. Falling back to personal UPI behaviour (omitting mc and auto-tr).`
+        `[UPI-Lite] PAYEE_CONFIG.merchantCode "${rawMc}" is not a valid 4-digit MCC. Falling back to personal UPI behaviour (omitting mc and tr).`
       );
       return { effectiveMode: 'personal', merchantCode: undefined };
     }
     return { effectiveMode: 'merchant', merchantCode: rawMc };
   }
 
-  // Personal mode: emit mc only if explicitly configured with a valid 4-digit MCC
   if (rawMc && MCC_REGEX.test(rawMc)) {
     return { effectiveMode: 'personal', merchantCode: rawMc };
   }
@@ -177,70 +301,133 @@ export function resolvePayeeModeAndMc(config: Pick<PayeeConfig, 'mode' | 'mercha
   return { effectiveMode: 'personal', merchantCode: undefined };
 }
 
-/**
- * Encodes a URI component with spaces strictly as %20 (never +).
- */
 function encodeUpiParam(value: string): string {
   return encodeURIComponent(value).replace(/\+/g, '%20');
 }
 
-/**
- * Constructs a validated `upi://pay` URI string.
- *
- * Defaults:
- * - includeAmount = true
- * - includeNote = false
- * - includeTr = true only in effective merchant mode (false in personal mode)
- *
- * Parameter order: pa, pn, am?, cu, tn?, tr?, mc?
- */
-export function buildUpiUri(params: UpiUriParams = {}): string {
-  const includeAmount = params.includeAmount ?? true;
-  const includeNote = params.includeNote ?? false;
+function encodeVpa(vpa: string, rawAt: boolean): string {
+  if (!rawAt) return encodeUpiParam(vpa);
+  return vpa
+    .split('@')
+    .map((part) => encodeUpiParam(part))
+    .join('@');
+}
 
-  const vpa = validateVpa(params.payeeVpa ?? PAYEE_CONFIG.vpa);
-  const name = validatePayeeName(params.payeeName ?? PAYEE_CONFIG.payeeName);
+function resolveVariantFlags(variant: VariantId | UpiVariantFlags): UpiVariantFlags {
+  return typeof variant === 'string' ? UPI_VARIANTS[variant] : variant;
+}
+
+/**
+ * Builds a UPI payment URI using the specified variant flags/ID and runtime options.
+ * Preserves official `qrPayload` byte-for-byte when `useOfficialBase` is true.
+ */
+export function buildUpiUri(
+  variant: VariantId | UpiVariantFlags = DEFAULT_VARIANT,
+  options: BuildUpiUriOptions = {}
+): string {
+  const flags = resolveVariantFlags(variant);
   const currency = PAYEE_CONFIG.currency || 'INR';
 
-  const requestedMode = params.mode ?? PAYEE_CONFIG.mode ?? 'personal';
-  const requestedMc = params.merchantCode !== undefined ? params.merchantCode : PAYEE_CONFIG.merchantCode;
+  const requestedMode = options.mode ?? PAYEE_CONFIG.mode ?? 'personal';
+  const requestedMc =
+    options.merchantCode !== undefined ? options.merchantCode : PAYEE_CONFIG.merchantCode;
   const { effectiveMode, merchantCode: effectiveMc } = resolvePayeeModeAndMc({
     mode: requestedMode,
     merchantCode: requestedMc,
   });
 
-  const includeTr = params.includeTr ?? (effectiveMode === 'merchant');
+  const officialPayload = options.qrPayload !== undefined ? options.qrPayload : PAYEE_CONFIG.qrPayload;
+  const useOfficial = flags.useOfficialBase && Boolean(officialPayload?.trim());
 
-  const queryParts: string[] = [
-    `pa=${encodeUpiParam(vpa)}`,
-    `pn=${encodeUpiParam(name)}`,
-  ];
+  const parts: string[] = [];
+  const presentKeys = new Set<string>();
 
-  if (includeAmount && params.amount !== undefined && String(params.amount).trim() !== '') {
-    const validatedAmount = validateAmount(params.amount);
-    queryParts.push(`am=${validatedAmount}`);
-  }
+  if (useOfficial && officialPayload) {
+    const rawEntries = parseRawUpiPayload(officialPayload);
+    for (const entry of rawEntries) {
+      if (entry.key === 'aid' && !flags.keepAid) continue;
 
-  queryParts.push(`cu=${encodeUpiParam(currency)}`);
+      if (entry.key === 'pa') {
+        const decodedVpa = decodeURIComponent(entry.rawValue);
+        const targetVpa = validateVpa(options.payeeVpa ?? decodedVpa);
+        // Keep exact raw token when VPA is not overridden and rawAt is enabled
+        const paValue =
+          !options.payeeVpa && flags.rawAt ? entry.rawValue : encodeVpa(targetVpa, flags.rawAt);
+        parts.push(`pa=${paValue}`);
+        presentKeys.add('pa');
+        continue;
+      }
 
-  if (includeNote) {
-    const rawNote = params.note !== undefined ? params.note : (PAYEE_CONFIG.defaultNote ?? '');
-    const validatedNote = validateNote(rawNote);
-    if (validatedNote) {
-      queryParts.push(`tn=${encodeUpiParam(validatedNote)}`);
+      if (entry.key === 'pn') {
+        const decodedName = decodeURIComponent(entry.rawValue);
+        const targetName = validatePayeeName(options.payeeName ?? decodedName);
+        const pnValue = !options.payeeName ? entry.rawValue : encodeUpiParam(targetName);
+        parts.push(`pn=${pnValue}`);
+        presentKeys.add('pn');
+        continue;
+      }
+
+      parts.push(`${entry.key}=${entry.rawValue}`);
+      presentKeys.add(entry.key);
+    }
+  } else {
+    const vpa = validateVpa(options.payeeVpa ?? PAYEE_CONFIG.vpa);
+    const name = validatePayeeName(options.payeeName ?? PAYEE_CONFIG.payeeName);
+    parts.push(`pa=${encodeVpa(vpa, flags.rawAt)}`);
+    parts.push(`pn=${encodeUpiParam(name)}`);
+    presentKeys.add('pa');
+    presentKeys.add('pn');
+
+    if (flags.keepAid && officialPayload) {
+      const aidEntry = parseRawUpiPayload(officialPayload).find((e) => e.key === 'aid');
+      if (aidEntry) {
+        parts.push(`aid=${aidEntry.rawValue}`);
+        presentKeys.add('aid');
+      }
     }
   }
 
-  if (includeTr) {
-    const trValue = params.tr?.trim() || generateClientTr();
-    queryParts.push(`tr=${encodeUpiParam(trValue)}`);
+  // Legacy V4 placed cu before am; official-cloned variants append am after official params then cu
+  const isLegacyCuBeforeAm = !flags.useOfficialBase && !flags.rawAt;
+
+  if (isLegacyCuBeforeAm && flags.includeCu && !presentKeys.has('cu')) {
+    parts.push(`cu=${encodeUpiParam(currency)}`);
+    presentKeys.add('cu');
   }
 
-  if (effectiveMc) {
-    queryParts.push(`mc=${encodeUpiParam(effectiveMc)}`);
+  if (flags.includeAmount && options.amount !== undefined && String(options.amount).trim() !== '') {
+    const formattedAmount = validateAmount(options.amount);
+    parts.push(`am=${formattedAmount}`);
+    presentKeys.add('am');
   }
 
-  return `upi://pay?${queryParts.join('&')}`;
+  if (!isLegacyCuBeforeAm && flags.includeCu && !presentKeys.has('cu')) {
+    parts.push(`cu=${encodeUpiParam(currency)}`);
+    presentKeys.add('cu');
+  }
+
+  if (flags.includeNote) {
+    const rawNote = options.note !== undefined ? options.note : (PAYEE_CONFIG.defaultNote ?? '');
+    const validatedNote = validateNote(rawNote);
+    if (validatedNote) {
+      parts.push(`tn=${encodeUpiParam(validatedNote)}`);
+      presentKeys.add('tn');
+    }
+  }
+
+  if (effectiveMode === 'merchant' && effectiveMc) {
+    if (!presentKeys.has('tr')) {
+      const trVal = options.tr?.trim() || generateClientTr();
+      parts.push(`tr=${encodeUpiParam(trVal)}`);
+      presentKeys.add('tr');
+    }
+    if (!presentKeys.has('mc')) {
+      parts.push(`mc=${encodeUpiParam(effectiveMc)}`);
+      presentKeys.add('mc');
+    }
+  }
+
+  return `upi://pay?${parts.join('&')}`;
 }
 
 /**
@@ -294,11 +481,15 @@ export const SUPPORTED_UPI_APPS: UpiAppOption[] = [
 ];
 
 /**
- * Builds an Android `intent://pay?...#Intent;scheme=upi;package=<pkg>;end` URI
+ * Builds an Android `intent://pay?<query>#Intent;scheme=upi;package=<pkg>;end` URI
  * targeting a specific UPI app package.
  */
-export function buildAndroidIntentUri(packageName: string, params: UpiUriParams = {}): string {
-  const universalUri = buildUpiUri(params);
+export function buildAndroidIntentUri(
+  packageName: string,
+  variant: VariantId | UpiVariantFlags = DEFAULT_VARIANT,
+  options: BuildUpiUriOptions = {}
+): string {
+  const universalUri = buildUpiUri(variant, options);
   const queryString = universalUri.replace(/^upi:\/\/pay\?/, '');
   return `intent://pay?${queryString}#Intent;scheme=upi;package=${packageName};end`;
 }
@@ -312,14 +503,15 @@ export function buildAndroidIntentUri(packageName: string, params: UpiUriParams 
 export function buildAppTargetedUri(
   appId: UpiAppId,
   platform: TargetPlatform,
-  params: UpiUriParams = {}
+  variant: VariantId | UpiVariantFlags = DEFAULT_VARIANT,
+  options: BuildUpiUriOptions = {}
 ): string {
   const app = SUPPORTED_UPI_APPS.find((item) => item.id === appId);
   if (!app) {
-    return buildUpiUri(params);
+    return buildUpiUri(variant, options);
   }
 
-  const universalUri = buildUpiUri(params);
+  const universalUri = buildUpiUri(variant, options);
   const queryString = universalUri.replace(/^upi:\/\/pay\?/, '');
 
   if (platform === 'android') {

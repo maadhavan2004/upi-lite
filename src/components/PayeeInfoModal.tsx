@@ -3,19 +3,20 @@ import { useState } from 'react';
 import { X, Info, Check, Copy } from 'lucide-react';
 import { PAYEE_CONFIG } from '../config/payee';
 import { buildUpiUri, resolvePayeeModeAndMc, sanitizeAmount } from '../utils/upiBuilder';
+import type { VariantId } from '../types/payment';
 
 interface PayeeInfoModalProps {
   isOpen: boolean;
   onClose: () => void;
   amount: string;
-  includeAmount: boolean;
+  activeVariant: VariantId;
 }
 
 export const PayeeInfoModal = ({
   isOpen,
   onClose,
   amount,
-  includeAmount,
+  activeVariant,
 }: PayeeInfoModalProps) => {
   const [copied, setCopied] = useState(false);
   if (!isOpen) return null;
@@ -24,9 +25,8 @@ export const PayeeInfoModal = ({
   let currentUri = '';
   let uriError: string | null = null;
   try {
-    currentUri = buildUpiUri({
+    currentUri = buildUpiUri(activeVariant, {
       amount: normalizedAmount || undefined,
-      includeAmount,
     });
   } catch (err) {
     uriError = err instanceof Error ? err.message : 'Unable to build URI';
@@ -61,6 +61,11 @@ export const PayeeInfoModal = ({
 
         <div className="mt-4 space-y-3 text-xs text-slate-300">
           <div className="flex justify-between items-center py-1.5 border-b border-slate-800/60">
+            <span className="text-slate-400">Active Variant</span>
+            <span className="font-mono text-emerald-300">{activeVariant}</span>
+          </div>
+
+          <div className="flex justify-between items-center py-1.5 border-b border-slate-800/60">
             <span className="text-slate-400">Mode</span>
             <span className="font-mono text-slate-200">{effectiveMode}</span>
           </div>
@@ -81,11 +86,6 @@ export const PayeeInfoModal = ({
               {PAYEE_CONFIG.bankName || '—'}
               {PAYEE_CONFIG.provider ? ` (${PAYEE_CONFIG.provider})` : ''}
             </span>
-          </div>
-
-          <div className="flex justify-between items-center py-1.5 border-b border-slate-800/60">
-            <span className="text-slate-400">Currency (cu)</span>
-            <span className="font-mono text-slate-200">{PAYEE_CONFIG.currency}</span>
           </div>
 
           <div className="flex justify-between items-center py-1.5 border-b border-slate-800/60">

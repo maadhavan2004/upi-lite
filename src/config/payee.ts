@@ -1,21 +1,22 @@
 // src/config/payee.ts
-import type { PayeeConfig } from '../types/payment';
+import type { PayeeConfig, VariantId } from '../types/payment';
 
 /**
  * Payee Configuration — this is the ONLY file to edit when switching payee.
  *
- * Extracted from the static QR card in public/payee-qr-reference.jpg:
- * - Payee: Mohana Krishnan G
- * - UPI ID: mohankrishnang29@okhdfcbank
- * - Bank / App: HDFC Bank (Google Pay handle)
+ * How to obtain `qrPayload` for another payee:
+ * 1. Ask the payee for their official static QR image issued by Google Pay, PhonePe, Paytm, or their bank.
+ * 2. Decode that QR image with any QR scanner app or decoder.
+ * 3. Paste the exact decoded `upi://pay?...` string below without altering parameter encoding or order.
  *
- * Keep `mode: 'personal'` and omit `merchantCode` for personal UPI IDs.
- * See docs/MERCHANT_VPA.md before switching to `mode: 'merchant'`.
+ * Current payload decoded from public/payee-qr-reference.jpg:
+ * upi://pay?pa=mohankrishnang29@okhdfcbank&pn=Mohana%20Krishnan%20G&aid=uGICAgIDf0qrALA
  */
 export const PAYEE_CONFIG: PayeeConfig = {
   mode: 'personal',
   vpa: 'mohankrishnang29@okhdfcbank',
   payeeName: 'Mohana Krishnan G',
+  qrPayload: 'upi://pay?pa=mohankrishnang29@okhdfcbank&pn=Mohana%20Krishnan%20G&aid=uGICAgIDf0qrALA',
   currency: 'INR',
   defaultNote: 'UPI Payment',
   bankName: 'HDFC Bank',
@@ -25,6 +26,11 @@ export const PAYEE_CONFIG: PayeeConfig = {
   minAmount: 0.01,
   maxAmount: 100000,
 };
+
+/**
+ * Default UPI link variant used by Pay buttons and Desktop QR (can be overridden via ?v=V0..V5).
+ */
+export const DEFAULT_VARIANT: VariantId = 'V1';
 
 /**
  * Preset quick amounts (in INR) for one-tap selection.

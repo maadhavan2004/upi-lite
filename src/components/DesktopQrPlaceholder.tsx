@@ -19,6 +19,7 @@ import {
   sanitizeAmount,
 } from '../utils/upiBuilder';
 import { GooglePayIcon, PhonePeIcon, PaytmIcon, BhimIcon } from './UpiBrandIcons';
+import type { VariantId } from '../types/payment';
 
 interface DesktopQrPlaceholderProps {
   amount: string;
@@ -27,6 +28,7 @@ interface DesktopQrPlaceholderProps {
   setNote: (val: string) => void;
   withoutAmount: boolean;
   setWithoutAmount: (val: boolean) => void;
+  activeVariant: VariantId;
 }
 
 type DesktopQrTab = 'generated' | 'static';
@@ -38,6 +40,7 @@ export const DesktopQrPlaceholder = ({
   setNote,
   withoutAmount,
   setWithoutAmount,
+  activeVariant,
 }: DesktopQrPlaceholderProps) => {
   const [copiedLink, setCopiedLink] = useState(false);
   const [activeTab, setActiveTab] = useState<DesktopQrTab>('generated');
@@ -49,16 +52,15 @@ export const DesktopQrPlaceholder = ({
     Boolean(normalizedAmount) && isAmountWithinConfig(normalizedAmount, minAmount, maxAmount);
   const trimmedNote = note.trim();
   const noteValidity = checkNoteValidity(trimmedNote);
-  const includeAmount = !withoutAmount;
+
+  const effectiveVariant: VariantId = withoutAmount ? 'V0' : activeVariant;
 
   let upiUri = '';
   let uriError: string | null = null;
   try {
-    upiUri = buildUpiUri({
+    upiUri = buildUpiUri(effectiveVariant, {
       amount: hasValidAmount ? normalizedAmount : undefined,
-      note: trimmedNote || undefined,
-      includeAmount,
-      includeNote: Boolean(trimmedNote && noteValidity.valid),
+      note: trimmedNote && noteValidity.valid ? trimmedNote : undefined,
     });
   } catch (err) {
     uriError = err instanceof Error ? err.message : 'Unable to build UPI URI';
@@ -68,6 +70,7 @@ export const DesktopQrPlaceholder = ({
     PAYEE_CONFIG.payeeName.trim().replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '') || 'payee';
 
   const staticQrSrc = PAYEE_CONFIG.profileImage || '/payee-qr-reference.jpg';
+  const qrIncludesAmount = !withoutAmount && effectiveVariant !== 'V0' && hasValidAmount;
 
   const handleCopyLink = async () => {
     if (!upiUri) return;
@@ -103,7 +106,7 @@ export const DesktopQrPlaceholder = ({
         ctx.drawImage(img, 40, 40, 520, 520);
       }
       const a = document.createElement('a');
-      a.download = `UPI-QR-${safePayeeFilename}${includeAmount && hasValidAmount ? `-INR-${normalizedAmount}` : ''}.png`;
+      a.download = `UPI-QR-${safePayeeFilename}${qrIncludesAmount ? `-INR-${normalizedAmount}` : ''}.png`;
       a.href = canvas.toDataURL('image/png');
       a.click();
     };
@@ -152,7 +155,7 @@ export const DesktopQrPlaceholder = ({
                   Without amount
                 </div>
                 <div className="text-[11px] text-slate-400">
-                  Omit <code className="font-mono text-slate-300">am</code> from the QR if your UPI app declines pre-filled amounts
+                  Switch QR to control variant (V0) without <code className="font-mono text-slate-300">am</code>
                 </div>
               </div>
               <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
@@ -184,7 +187,7 @@ export const DesktopQrPlaceholder = ({
                 Select <span className="text-slate-200 font-medium">Scan QR</span> and point at the code.
               </li>
               <li>
-                {includeAmount && hasValidAmount && activeTab === 'generated' ? (
+                {qrIncludesAmount && activeTab === 'generated' ? (
                   <>
                     Amount <span className="text-emerald-400 font-medium">(₹{normalizedAmount})</span> will be filled in your UPI app. Check it and confirm the name matches{' '}
                     <span className="text-slate-200 font-medium">{PAYEE_CONFIG.payeeName}</span>.
@@ -213,7 +216,7 @@ export const DesktopQrPlaceholder = ({
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              Generated QR
+              Generated QR ({effectiveVariant})
             </button>
             <button
               type="button"
@@ -275,8 +278,8 @@ export const DesktopQrPlaceholder = ({
             <span>
               {activeTab === 'static'
                 ? `Static QR for ${PAYEE_CONFIG.vpa} (enter amount in app)`
-                : includeAmount && hasValidAmount
-                ? `QR filled with ₹${normalizedAmount}`
+                : qrIncludesAmount
+                ? `QR filled with ₹${normalizedAmount} (${effectiveVariant})`
                 : 'Amount-less QR (enter amount in your UPI app)'}
             </span>
           </div>
@@ -293,7 +296,7 @@ export const DesktopQrPlaceholder = ({
           <div className="mt-4 flex items-center gap-2 w-full">
             <button
               type="button"
-              onClick={handleCopyLink}
+              onClick={() => void handleCopyLink()}
               disabled={!upiUri}
               className="flex-1 py-2.5 px-3 rounded-xl bg-slate-800/80 hover:bg-slate-800 text-slate-200 border border-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition-all active:scale-95 cursor-pointer disabled:opacity-50"
             >

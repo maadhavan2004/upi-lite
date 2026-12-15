@@ -13,16 +13,15 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { PAYEE_CONFIG } from '../config/payee';
-import { buildUpiUri, checkNoteValidity, sanitizeAmount } from '../utils/upiBuilder';
+import { buildUpiUri, sanitizeAmount } from '../utils/upiBuilder';
 
 interface PaymentOutcomeFeedbackProps {
   amount: string;
-  note: string;
   onReset?: () => void;
 }
 
 type OutcomeStep = 'prompt' | 'paid' | 'failed';
-type FallbackId = 'without-amount' | 'static-qr' | 'copy-vpa';
+type FallbackId = 'v0-no-amount' | 'static-qr' | 'copy-vpa';
 
 const UTR_REGEX = /^\d{12}$/;
 
@@ -32,7 +31,6 @@ const UTR_REGEX = /^\d{12}$/;
  */
 export const PaymentOutcomeFeedback = ({
   amount,
-  note,
   onReset,
 }: PaymentOutcomeFeedbackProps) => {
   const [step, setStep] = useState<OutcomeStep>('prompt');
@@ -44,7 +42,6 @@ export const PaymentOutcomeFeedback = ({
   const [usedFallbacks, setUsedFallbacks] = useState<FallbackId[]>([]);
   const [copiedAmount, setCopiedAmount] = useState(false);
   const [copiedVpa, setCopiedVpa] = useState(false);
-  const [showQrPreview, setShowQrPreview] = useState(false);
 
   const normalizedAmount = sanitizeAmount(amount);
   const amountDisplay = normalizedAmount ? `₹${normalizedAmount}` : 'UPI payment';
@@ -116,14 +113,8 @@ export const PaymentOutcomeFeedback = ({
   };
 
   const handleOpenWithoutAmount = () => {
-    markFallbackUsed('without-amount');
-    const trimmedNote = note.trim();
-    const noteValid = Boolean(trimmedNote && checkNoteValidity(trimmedNote).valid);
-    const uri = buildUpiUri({
-      includeAmount: false,
-      includeNote: noteValid,
-      note: noteValid ? trimmedNote : undefined,
-    });
+    markFallbackUsed('v0-no-amount');
+    const uri = buildUpiUri('V0');
     window.location.href = uri;
   };
 
@@ -236,7 +227,7 @@ export const PaymentOutcomeFeedback = ({
             <div className="flex items-center gap-2 text-amber-300">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span className="text-xs font-semibold">
-                Fallback steps if payment was declined
+                What to try next
               </span>
             </div>
             <button
@@ -247,6 +238,10 @@ export const PaymentOutcomeFeedback = ({
               Back
             </button>
           </div>
+
+          <p className="text-[11px] text-amber-200/90 bg-amber-500/10 border border-amber-500/25 rounded-xl p-2.5 leading-relaxed">
+            A &lsquo;limit exceeded&rsquo; message at a small amount is usually a risk/velocity decline from the payer&apos;s bank or UPI app, not your real limit.
+          </p>
 
           {/* Step 1: Wait a few hours */}
           <div className="p-3 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1">
@@ -259,13 +254,13 @@ export const PaymentOutcomeFeedback = ({
             </p>
           </div>
 
-          {/* Step 2: Open without an amount */}
+          {/* Step 2: Open without amount (V0) */}
           <div className="p-3 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-200">
-                2. Open my UPI app without an amount
+                2. Open without amount (V0)
               </span>
-              {usedFallbacks.includes('without-amount') && (
+              {usedFallbacks.includes('v0-no-amount') && (
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-medium">
                   Used
                 </span>
@@ -273,8 +268,8 @@ export const PaymentOutcomeFeedback = ({
             </div>
 
             <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
-              <span className="text-sm font-bold text-white">
-                {normalizedAmount ? `Enter ₹${normalizedAmount}` : 'Enter the amount in your app'}
+              <span className="text-base font-extrabold text-white">
+                {normalizedAmount ? `Enter ₹${normalizedAmount}` : 'Enter the amount'}
               </span>
               {normalizedAmount && (
                 <button
@@ -302,25 +297,18 @@ export const PaymentOutcomeFeedback = ({
               onClick={handleOpenWithoutAmount}
               className="w-full py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
-              <span>Open my UPI app without an amount</span>
+              <span>Open without amount</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          {/* Step 3: Scan the static QR */}
+          {/* Step 3: Static QR image with Save image */}
           <div className="p-3 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowQrPreview(!showQrPreview);
-                  markFallbackUsed('static-qr');
-                }}
-                className="flex items-center gap-1.5 text-xs font-semibold text-slate-200 text-left cursor-pointer"
-              >
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
                 <QrCode className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>3. Scan the QR</span>
-              </button>
+                <span>3. Scan the static QR image</span>
+              </span>
               <div className="flex items-center gap-1.5 shrink-0">
                 {usedFallbacks.includes('static-qr') && (
                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 font-medium">
@@ -344,10 +332,7 @@ export const PaymentOutcomeFeedback = ({
                 src={staticQrSrc}
                 alt={`Static UPI QR for ${PAYEE_CONFIG.payeeName}`}
                 className="w-40 rounded-xl border border-slate-700/60 bg-white cursor-pointer"
-                onClick={() => {
-                  setShowQrPreview(!showQrPreview);
-                  markFallbackUsed('static-qr');
-                }}
+                onClick={() => markFallbackUsed('static-qr')}
               />
               <p className="mt-1.5 text-[11px] text-slate-400 text-center">
                 Save image, then choose &ldquo;Scan from gallery&rdquo; in any UPI app.
@@ -355,11 +340,11 @@ export const PaymentOutcomeFeedback = ({
             </div>
           </div>
 
-          {/* Step 4: Pay to UPI ID */}
+          {/* Step 4: Copy UPI ID and pay manually */}
           <div className="p-3 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-slate-200">
-                4. Pay to UPI ID
+                4. Copy UPI ID and pay manually
               </span>
               <div className="flex items-center gap-1.5 shrink-0">
                 {usedFallbacks.includes('copy-vpa') && (
@@ -390,18 +375,18 @@ export const PaymentOutcomeFeedback = ({
               {PAYEE_CONFIG.vpa}
             </div>
             <p className="text-[11px] text-slate-400 leading-relaxed">
-              In your UPI app choose <span className="text-slate-200 font-medium">Pay UPI ID / Contact</span> &rarr; paste &rarr; confirm name shows <span className="text-slate-200 font-medium">{PAYEE_CONFIG.payeeName}</span>.
+              In your UPI app choose <span className="text-slate-200 font-medium">Pay UPI ID / Contact</span> &rarr; paste &rarr; confirm name matches <span className="text-slate-200 font-medium">{PAYEE_CONFIG.payeeName}</span>.
             </p>
           </div>
 
-          {/* Step 5: Try another app or payer bank account */}
+          {/* Step 5: Try a different UPI app or payer bank account */}
           <div className="p-3 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
               <UserCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span>5. Try a different UPI app or bank account</span>
+              <span>5. Try a different UPI app or payer bank account</span>
             </div>
             <p className="text-[11px] text-slate-400 leading-relaxed">
-              If every method declines, try another UPI app or a different bank account as payer, or contact the payer&apos;s bank.
+              Try another UPI app or a different payer bank account (not the payee&apos;s own account).
             </p>
           </div>
 

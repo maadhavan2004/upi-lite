@@ -15,13 +15,14 @@ import {
   SUPPORTED_UPI_APPS,
 } from '../utils/upiBuilder';
 import { GooglePayIcon, PhonePeIcon, PaytmIcon, BhimIcon } from './UpiBrandIcons';
-import type { UpiAppId } from '../types/payment';
+import type { UpiAppId, VariantId } from '../types/payment';
 
 interface MobilePayDialogProps {
   amount: string;
   setAmount: (val: string) => void;
   note: string;
   setNote: (val: string) => void;
+  activeVariant: VariantId;
 }
 
 export const MobilePayDialog = ({
@@ -29,6 +30,7 @@ export const MobilePayDialog = ({
   setAmount,
   note,
   setNote,
+  activeVariant,
 }: MobilePayDialogProps) => {
   const [hasTappedPay, setHasTappedPay] = useState(false);
   const [showDirectApps, setShowDirectApps] = useState(false);
@@ -44,11 +46,9 @@ export const MobilePayDialog = ({
   const trimmedNote = note.trim();
   const noteValidity = checkNoteValidity(trimmedNote);
 
-  const getUriOptions = () => ({
+  const getOptions = () => ({
     amount: normalizedAmount,
-    note: trimmedNote || undefined,
-    includeAmount: true,
-    includeNote: Boolean(trimmedNote && noteValidity.valid),
+    note: trimmedNote && noteValidity.valid ? trimmedNote : undefined,
   });
 
   const handlePayPrimary = () => {
@@ -56,7 +56,7 @@ export const MobilePayDialog = ({
     if (!isAmountValid) return;
 
     try {
-      const uri = buildUpiUri(getUriOptions());
+      const uri = buildUpiUri(activeVariant, getOptions());
       setHasTappedPay(true);
       window.location.href = uri;
     } catch (err) {
@@ -70,7 +70,7 @@ export const MobilePayDialog = ({
 
     try {
       const platform = isIos ? 'ios' : 'android';
-      const uri = buildAppTargetedUri(appId, platform, getUriOptions());
+      const uri = buildAppTargetedUri(appId, platform, activeVariant, getOptions());
       setHasTappedPay(true);
       window.location.href = uri;
     } catch (err) {
@@ -91,7 +91,6 @@ export const MobilePayDialog = ({
     }
   };
 
-  // On iOS, only expose apps with documented best-effort schemes (PhonePe, GPay, Paytm)
   const visibleApps = isIos
     ? SUPPORTED_UPI_APPS.filter((app) => Boolean(app.iosSchemeBase))
     : SUPPORTED_UPI_APPS;
@@ -120,7 +119,7 @@ export const MobilePayDialog = ({
           <p className="mt-3 text-xs text-amber-400 text-center">{uriError}</p>
         )}
 
-        {/* Primary CTA: "Pay ₹X with UPI" (with am pre-filled by default) */}
+        {/* Primary CTA: "Pay ₹X with UPI" */}
         <div className="mt-5 w-full flex flex-col items-center">
           <button
             type="button"
@@ -160,10 +159,10 @@ export const MobilePayDialog = ({
 
           {/* Post-Tap Outcome Confirmation & Stepped Fallback Ladder */}
           {hasTappedPay && (
-            <PaymentOutcomeFeedback amount={amount} note={note} />
+            <PaymentOutcomeFeedback amount={amount} />
           )}
 
-          {/* Secondary Section: Pick a specific app (Android intent URIs / iOS fallbacks) */}
+          {/* Secondary Section: Pick a specific app */}
           <div className="mt-5 w-full border-t border-slate-800/80 pt-3">
             <button
               type="button"
