@@ -1,8 +1,13 @@
 // src/components/AmountInput.tsx
 import { useRef, useEffect, useState, type ChangeEvent } from 'react';
 import { X, MessageSquare, IndianRupee } from 'lucide-react';
-import { checkNoteValidity, isValidAmountString, sanitizeAmount } from '../utils/upiBuilder';
-import { QUICK_AMOUNTS } from '../config/payee';
+import {
+  checkNoteValidity,
+  isAmountWithinConfig,
+  isValidAmountString,
+  sanitizeAmount,
+} from '../utils/upiBuilder';
+import { PAYEE_CONFIG, QUICK_AMOUNTS } from '../config/payee';
 
 interface AmountInputProps {
   amount: string;
@@ -22,13 +27,18 @@ export const AmountInput = ({
   const inputRef = useRef<HTMLInputElement>(null);
   const [showNote, setShowNote] = useState(Boolean(note && note !== 'UPI Payment'));
 
+  const allowCustom = PAYEE_CONFIG.allowCustomAmount ?? true;
+  const minAmount = PAYEE_CONFIG.minAmount ?? 0.01;
+  const maxAmount = PAYEE_CONFIG.maxAmount ?? 100000;
+
   useEffect(() => {
-    if (autoFocus && inputRef.current) {
+    if (autoFocus && allowCustom && inputRef.current) {
       inputRef.current.focus();
     }
-  }, [autoFocus]);
+  }, [autoFocus, allowCustom]);
 
   const handleInputChange = (e: ChangeEvent<HTMLInputElement>) => {
+    if (!allowCustom) return;
     const val = e.target.value.replace(/,/g, '');
     if (isValidAmountString(val)) {
       setAmount(val);
@@ -37,66 +47,89 @@ export const AmountInput = ({
 
   const handleQuickAmountClick = (val: number) => {
     setAmount(val.toString());
-    inputRef.current?.focus();
+    if (allowCustom) {
+      inputRef.current?.focus();
+    }
   };
 
   const handleClear = () => {
     setAmount('');
-    inputRef.current?.focus();
+    if (allowCustom) {
+      inputRef.current?.focus();
+    }
   };
 
   const noteValidation = checkNoteValidity(note);
-  const amountTooHigh = amount !== '' && amount !== '.' && Number(amount) > 100000;
-  const amountValid = amount === '' || Boolean(sanitizeAmount(amount));
+  const normalized = sanitizeAmount(amount);
+  const withinBounds = amount === '' || isAmountWithinConfig(amount, minAmount, maxAmount);
+  const showAmountError = amount !== '' && amount !== '.' && (!normalized || !withinBounds);
+
+  const visiblePresets = QUICK_AMOUNTS.filter((val) => val >= minAmount && val <= maxAmount);
 
   return (
     <div className="w-full flex flex-col items-center">
       {/* Amount Card Container */}
       <div className="w-full bg-slate-900/90 border border-slate-800/80 rounded-2xl p-5 shadow-xl relative backdrop-blur-sm transition-all focus-within:border-indigo-500/50 focus-within:ring-2 focus-within:ring-indigo-500/20">
-        <label htmlFor="amount-input" className="block text-xs font-medium text-slate-400 mb-1.5 uppercase tracking-wider text-center">
-          Amount (INR)
-        </label>
-
-        {/* Currency Prefix & Numeric Input Field */}
-        <div className="relative flex items-center justify-center py-2">
-          <span className="text-3xl sm:text-4xl font-semibold text-slate-400 select-none mr-1.5 flex items-center">
-            <IndianRupee className="w-7 h-7 sm:w-9 sm:h-9 stroke-[2.5]" />
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <label
+            htmlFor="amount-input"
+            className="text-xs font-medium text-slate-400 uppercase tracking-wider"
+          >
+            {allowCustom ? 'Enter Amount (INR)' : 'Select Preset Amount'}
+          </label>
+          <span className="text-xs font-semibold text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 px-2.5 py-0.5 rounded-full">
+            Amount: {normalized ? `₹${normalized}` : '—'}
           </span>
-          <input
-            id="amount-input"
-            ref={inputRef}
-            type="text"
-            inputMode="decimal"
-            autoComplete="off"
-            value={amount}
-            onChange={handleInputChange}
-            placeholder="0"
-            className="w-40 sm:w-52 text-4xl sm:text-5xl font-extrabold text-white bg-transparent outline-none tracking-tight text-left placeholder:text-slate-600 caret-emerald-400"
-          />
-
-          {amount && (
-            <button
-              type="button"
-              onClick={handleClear}
-              aria-label="Clear amount"
-              className="p-1.5 text-slate-500 hover:text-slate-200 rounded-full hover:bg-slate-800 transition-colors cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          )}
         </div>
 
-        {(amountTooHigh || (!amountValid && amount !== '.')) && (
+        {/* Currency Prefix & Numeric Input Field (editable only if allowCustomAmount is true) */}
+        {allowCustom ? (
+          <div className="relative flex items-center justify-center py-2">
+            <span className="text-3xl sm:text-4xl font-semibold text-slate-400 select-none mr-1.5 flex items-center">
+              <IndianRupee className="w-7 h-7 sm:w-9 sm:h-9 stroke-[2.5]" />
+            </span>
+            <input
+              id="amount-input"
+              ref={inputRef}
+              type="text"
+              inputMode="decimal"
+              autoComplete="off"
+              value={amount}
+              onChange={handleInputChange}
+              placeholder="0"
+              className="w-40 sm:w-52 text-4xl sm:text-5xl font-extrabold text-white bg-transparent outline-none tracking-tight text-left placeholder:text-slate-600 caret-emerald-400"
+            />
+
+            {amount && (
+              <button
+                type="button"
+                onClick={handleClear}
+                aria-label="Clear amount"
+                className="p-1.5 text-slate-500 hover:text-slate-200 rounded-full hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="py-3 text-center">
+            <div className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
+              {normalized ? `₹${normalized}` : 'Choose below'}
+            </div>
+          </div>
+        )}
+
+        {showAmountError && (
           <p className="text-[11px] text-amber-400 text-center mt-1">
-            Enter an amount between ₹0.01 and ₹1,00,000.
+            Enter an amount between ₹{minAmount} and ₹{maxAmount.toLocaleString('en-IN')}.
           </p>
         )}
 
         {/* Quick Amount Chips */}
         <div className="mt-4 pt-3 border-t border-slate-800/70">
           <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
-            {QUICK_AMOUNTS.map((val) => {
-              const isSelected = amount === val.toString();
+            {visiblePresets.map((val) => {
+              const isSelected = Number(amount) === val && Boolean(normalized);
               return (
                 <button
                   key={val}

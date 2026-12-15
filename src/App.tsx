@@ -12,7 +12,7 @@ import { PAYEE_CONFIG } from './config/payee';
 export function App() {
   const [amount, setAmount] = useState<string>('');
   const [note, setNote] = useState<string>('');
-  const [includeAmount, setIncludeAmount] = useState<boolean>(false);
+  const [withoutAmount, setWithoutAmount] = useState<boolean>(false);
   const [deviceMode, setDeviceMode] = useState<DeviceMode>('auto');
   const [detectedIsMobile, setDetectedIsMobile] = useState<boolean>(true);
   const [showInfoModal, setShowInfoModal] = useState<boolean>(false);
@@ -68,7 +68,7 @@ export function App() {
                 UPI<span className="text-emerald-400">Lite</span>
               </span>
               <span className="text-[10px] px-1.5 py-0.5 rounded font-mono font-semibold bg-slate-800 text-slate-300 border border-slate-700">
-                P2P
+                {PAYEE_CONFIG.mode === 'merchant' && PAYEE_CONFIG.merchantCode ? 'P2M' : 'P2P'}
               </span>
             </div>
             <p className="text-[10px] text-slate-400">Client-Side UPI Helper</p>
@@ -103,8 +103,6 @@ export function App() {
             setAmount={setAmount}
             note={note}
             setNote={setNote}
-            includeAmount={includeAmount}
-            setIncludeAmount={setIncludeAmount}
           />
         ) : (
           <DesktopQrPlaceholder
@@ -112,8 +110,8 @@ export function App() {
             setAmount={setAmount}
             note={note}
             setNote={setNote}
-            includeAmount={includeAmount}
-            setIncludeAmount={setIncludeAmount}
+            withoutAmount={withoutAmount}
+            setWithoutAmount={setWithoutAmount}
           />
         )}
 
@@ -138,7 +136,7 @@ export function App() {
         isOpen={showInfoModal}
         onClose={() => setShowInfoModal(false)}
         amount={amount}
-        includeAmount={includeAmount}
+        includeAmount={!withoutAmount}
       />
     </div>
   );

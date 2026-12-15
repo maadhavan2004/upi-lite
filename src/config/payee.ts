@@ -21,9 +21,12 @@ export const PAYEE_CONFIG: PayeeConfig = {
   bankName: 'HDFC Bank',
   provider: 'Google Pay',
   profileImage: '/payee-qr-reference.jpg',
+  allowCustomAmount: true,
+  minAmount: 0.01,
+  maxAmount: 100000,
 };
 
 /**
- * Preset quick amounts (in INR) for faster entry.
+ * Preset quick amounts (in INR) for one-tap selection.
  */
 export const QUICK_AMOUNTS: number[] = [10, 50, 100, 200, 500, 1000];

@@ -8,14 +8,16 @@ import {
   Check,
   Download,
   ScanLine,
-  SlidersHorizontal,
-  ChevronDown,
-  ChevronUp,
 } from 'lucide-react';
 import { PayeeHeader } from './PayeeHeader';
 import { AmountInput } from './AmountInput';
 import { PAYEE_CONFIG } from '../config/payee';
-import { buildUniversalUpiUri, checkNoteValidity, sanitizeAmount } from '../utils/upiBuilder';
+import {
+  buildUpiUri,
+  checkNoteValidity,
+  isAmountWithinConfig,
+  sanitizeAmount,
+} from '../utils/upiBuilder';
 import { GooglePayIcon, PhonePeIcon, PaytmIcon, BhimIcon } from './UpiBrandIcons';
 
 interface DesktopQrPlaceholderProps {
@@ -23,8 +25,8 @@ interface DesktopQrPlaceholderProps {
   setAmount: (val: string) => void;
   note: string;
   setNote: (val: string) => void;
-  includeAmount: boolean;
-  setIncludeAmount: (val: boolean) => void;
+  withoutAmount: boolean;
+  setWithoutAmount: (val: boolean) => void;
 }
 
 type DesktopQrTab = 'generated' | 'static';
@@ -34,27 +36,29 @@ export const DesktopQrPlaceholder = ({
   setAmount,
   note,
   setNote,
-  includeAmount,
-  setIncludeAmount,
+  withoutAmount,
+  setWithoutAmount,
 }: DesktopQrPlaceholderProps) => {
   const [copiedLink, setCopiedLink] = useState(false);
   const [activeTab, setActiveTab] = useState<DesktopQrTab>('generated');
-  const [showPrefillSection, setShowPrefillSection] = useState(false);
 
+  const minAmount = PAYEE_CONFIG.minAmount ?? 0.01;
+  const maxAmount = PAYEE_CONFIG.maxAmount ?? 100000;
   const normalizedAmount = sanitizeAmount(amount);
-  const hasValidAmount = Boolean(normalizedAmount);
+  const hasValidAmount =
+    Boolean(normalizedAmount) && isAmountWithinConfig(normalizedAmount, minAmount, maxAmount);
   const trimmedNote = note.trim();
   const noteValidity = checkNoteValidity(trimmedNote);
+  const includeAmount = !withoutAmount;
 
   let upiUri = '';
   let uriError: string | null = null;
   try {
-    upiUri = buildUniversalUpiUri({
-      amount: normalizedAmount || undefined,
+    upiUri = buildUpiUri({
+      amount: hasValidAmount ? normalizedAmount : undefined,
       note: trimmedNote || undefined,
       includeAmount,
       includeNote: Boolean(trimmedNote && noteValidity.valid),
-      includeTr: false,
     });
   } catch (err) {
     uriError = err instanceof Error ? err.message : 'Unable to build UPI URI';
@@ -119,7 +123,7 @@ export const DesktopQrPlaceholder = ({
             Desktop Browser Detected
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            UPI apps run on a mobile device. Scan the QR code below with any UPI app on your phone and enter the amount inside the app.
+            UPI apps run on a mobile device. Pick or enter an amount below and scan the QR code using any UPI app on your phone.
           </p>
         </div>
       </div>
@@ -141,43 +145,28 @@ export const DesktopQrPlaceholder = ({
               />
             </div>
 
-            {/* Collapsed Pre-fill Amount Toggle */}
-            <div className="mt-4 pt-3 border-t border-slate-800/80">
-              <button
-                type="button"
-                onClick={() => setShowPrefillSection(!showPrefillSection)}
-                className="w-full flex items-center justify-between text-xs text-slate-400 hover:text-slate-200 transition-colors py-1 cursor-pointer text-left"
-              >
-                <span className="flex items-center gap-1.5 font-medium">
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span>Pre-fill the amount (may be blocked by some UPI apps)</span>
-                </span>
-                {showPrefillSection ? (
-                  <ChevronUp className="w-4 h-4 shrink-0" />
-                ) : (
-                  <ChevronDown className="w-4 h-4 shrink-0" />
-                )}
-              </button>
-
-              {showPrefillSection && (
-                <div className="mt-2 p-3 rounded-xl bg-slate-950/60 border border-slate-800 flex items-center justify-between gap-3">
-                  <span className="text-[11px] text-slate-400">
-                    Include <code className="text-slate-200 font-mono">am</code> in the generated QR code.
-                  </span>
-                  <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
-                    <input
-                      type="checkbox"
-                      checked={includeAmount}
-                      onChange={(e) => setIncludeAmount(e.target.checked)}
-                      className="sr-only peer"
-                    />
-                    <span className="w-10 h-5 bg-slate-700 rounded-full peer peer-checked:bg-emerald-500 relative transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5" />
-                    <span className="text-xs font-mono text-slate-200 w-7">
-                      {includeAmount ? 'ON' : 'OFF'}
-                    </span>
-                  </label>
+            {/* Toggle: Without amount */}
+            <div className="mt-4 p-3 rounded-xl bg-slate-950/60 border border-slate-800 flex items-center justify-between gap-3">
+              <div className="text-left">
+                <div className="text-xs font-semibold text-slate-200">
+                  Without amount
                 </div>
-              )}
+                <div className="text-[11px] text-slate-400">
+                  Omit <code className="font-mono text-slate-300">am</code> from the QR if your UPI app declines pre-filled amounts
+                </div>
+              </div>
+              <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={withoutAmount}
+                  onChange={(e) => setWithoutAmount(e.target.checked)}
+                  className="sr-only peer"
+                />
+                <span className="w-10 h-5 bg-slate-700 rounded-full peer peer-checked:bg-amber-500 relative transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5" />
+                <span className="text-xs font-mono text-slate-200 w-7">
+                  {withoutAmount ? 'ON' : 'OFF'}
+                </span>
+              </label>
             </div>
           </div>
 
@@ -197,12 +186,12 @@ export const DesktopQrPlaceholder = ({
               <li>
                 {includeAmount && hasValidAmount && activeTab === 'generated' ? (
                   <>
-                    Amount <span className="text-emerald-400 font-medium">(₹{normalizedAmount})</span> is pre-filled in the QR. Confirm the name shows{' '}
+                    Amount <span className="text-emerald-400 font-medium">(₹{normalizedAmount})</span> will be filled in your UPI app. Check it and confirm the name matches{' '}
                     <span className="text-slate-200 font-medium">{PAYEE_CONFIG.payeeName}</span>.
                   </>
                 ) : (
                   <>
-                    Enter {hasValidAmount ? <span className="text-emerald-400 font-medium">₹{normalizedAmount}</span> : 'the amount'} in your UPI app and confirm the name shows{' '}
+                    Enter {hasValidAmount ? <span className="text-emerald-400 font-medium">₹{normalizedAmount}</span> : 'the amount'} in your UPI app and confirm the name matches{' '}
                     <span className="text-slate-200 font-medium">{PAYEE_CONFIG.payeeName}</span>.
                   </>
                 )}
@@ -285,9 +274,9 @@ export const DesktopQrPlaceholder = ({
             <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
             <span>
               {activeTab === 'static'
-                ? `Google Pay-issued static QR for ${PAYEE_CONFIG.vpa}`
+                ? `Static QR for ${PAYEE_CONFIG.vpa} (enter amount in app)`
                 : includeAmount && hasValidAmount
-                ? `QR pre-filled with ₹${normalizedAmount}`
+                ? `QR filled with ₹${normalizedAmount}`
                 : 'Amount-less QR (enter amount in your UPI app)'}
             </span>
           </div>
@@ -345,7 +334,7 @@ export const DesktopQrPlaceholder = ({
           </div>
 
           <p className="mt-4 text-[11px] text-slate-500 text-center">
-            Confirm the name in your UPI app shows {PAYEE_CONFIG.payeeName}.
+            Check the amount and confirm the name in your UPI app matches {PAYEE_CONFIG.payeeName}.
           </p>
         </div>
       </div>

@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { Copy, Check, Building2, User } from 'lucide-react';
 import { PAYEE_CONFIG } from '../config/payee';
+import { resolvePayeeModeAndMc } from '../utils/upiBuilder';
 
 export const PayeeHeader = () => {
   const [copied, setCopied] = useState(false);
@@ -32,7 +33,8 @@ export const PayeeHeader = () => {
     .join('')
     .toUpperCase();
 
-  const isMerchantMode = PAYEE_CONFIG.mode === 'merchant' && Boolean(PAYEE_CONFIG.merchantCode?.trim());
+  const { effectiveMode } = resolvePayeeModeAndMc(PAYEE_CONFIG);
+  const isMerchantMode = effectiveMode === 'merchant';
 
   return (
     <div className="flex flex-col items-center text-center">
@@ -96,11 +98,11 @@ export const PayeeHeader = () => {
         </span>
       </div>
 
-      {/* Honest Payee Confirmation Notice */}
+      {/* Honest Payee Notice */}
       <p className="mt-2.5 text-xs text-slate-300 bg-slate-800/50 border border-slate-700/50 rounded-xl px-3 py-2 max-w-xs leading-relaxed">
         {isMerchantMode
-          ? `Paying a configured merchant UPI ID. Confirm the name in your UPI app shows: ${PAYEE_CONFIG.payeeName}.`
-          : `Paying a personal UPI ID. Confirm the name in your UPI app shows: ${PAYEE_CONFIG.payeeName}.`}
+          ? `Pay ${PAYEE_CONFIG.payeeName}`
+          : `Paying a personal UPI ID — confirm the name in your UPI app matches ${PAYEE_CONFIG.payeeName}`}
       </p>
     </div>
   );

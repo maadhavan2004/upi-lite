@@ -1,66 +1,57 @@
 # Merchant VPA Readiness Guide (No Payment Gateway Required)
 
-This guide explains how to obtain and configure a registered **UPI Merchant VPA** if you want to transition **UPI Lite** from a personal (P2P) UPI ID to a merchant (P2M) UPI ID—without integrating any payment gateway or backend server.
-
-> **Important:** Obtaining a merchant VPA or configuring `mc` does **not** guarantee payment approval. Banks and PSP apps always apply their own independent risk checks.
+This guide explains why a **registered Merchant VPA** is the standards-based path for pre-filled UPI intent links, how to obtain one directly from a bank or PSP without a payment gateway, and how to configure it in **UPI Lite**.
 
 ---
 
-## 1. Obtaining a Merchant VPA Without a Payment Gateway
+## 1. Why Merchant-Registered Payees Matter for Pre-Filled Amounts
 
-You do **not** need a payment aggregator (like Razorpay or Cashfree) to receive UPI payments as a merchant. You can apply for a merchant VPA directly through a bank or a PSP's business app:
+When a website opens a `upi://pay?...&am=50.00` deep link to a **personal (P2P)** UPI ID:
+- There is no registered Merchant Category Code (`mc`) or merchant onboarding record behind the VPA.
+- UPI apps (Google Pay, PhonePe, Paytm, BHIM) and issuing banks independently decide whether to accept pre-filled intent links, make `am` editable, or decline them with a network risk error.
 
-- **Google Pay for Business**
+Registering a **merchant (P2M)** VPA with a bank or PSP is the standards-based way to support pre-filled, non-editable amounts in UPI intent flows—because the payee identity, business category (`mc`), and merchant risk profile are verified during onboarding. *(Note: Even for merchant VPAs, individual PSP apps and banks still enforce their own risk policies.)*
+
+---
+
+## 2. Obtaining a Merchant VPA Without a Payment Gateway
+
+You do **not** need a payment gateway or backend server to get a merchant VPA. You can apply directly through a bank or a PSP's business app:
 - **PhonePe Business**
+- **Google Pay for Business**
 - **Paytm for Business**
-- **Your bank's official merchant / BharatQR / UPI QR onboarding**
+- **A bank's own merchant QR / UPI business onboarding**
 
-When onboarded as a merchant through one of these apps or banks, you are issued:
-1. A merchant VPA (`pa`).
-2. A registered **Merchant Category Code (`mc`)**—a 4-digit code (e.g., `5411`, `5999`, etc.) assigned by your bank/PSP based on your business category.
-3. A **static merchant QR code** tied to your business account.
-
----
-
-## 2. Rules for `mc` and `pn`
-
-1. **Exact `mc` Match Only:**
-   - Never guess, copy from online examples, or hardcode a synthetic `mc`.
-   - Set `merchantCode` in `src/config/payee.ts` **only** to the exact 4-digit MCC assigned to your VPA by your bank or PSP.
-   - Sending a mismatched or unverified `mc` on a personal VPA is a known risk signal and can trigger declines.
-
-2. **Exact Business Name (`pn`):**
-   - `payeeName` (`pn`) in `src/config/payee.ts` **must match the registered business name** on file with your bank/PSP.
-   - Mismatches between `pn` and the bank-resolved account/business name can confuse payers or raise risk flags.
+### KYC & Approval Caveats
+- Merchant onboarding requires **KYC** (identity/business verification and bank account checks).
+- **Approval is not guaranteed** and depends on the bank/PSP's eligibility criteria.
 
 ---
 
-## 3. How to Configure `src/config/payee.ts`
+## 3. Configuring `src/config/payee.ts` for Merchant Mode
 
-`src/config/payee.ts` is the **only** file you need to edit when switching payees or switching to merchant mode:
+`src/config/payee.ts` is the **only** file you edit when switching payees or enabling merchant mode:
 
 ```ts
 export const PAYEE_CONFIG: PayeeConfig = {
-  mode: 'merchant', // 'personal' | 'merchant'
-  vpa: 'yourbusiness@okicici', // Registered merchant VPA
-  payeeName: 'Your Registered Business Name', // Must match bank/PSP record
-  merchantCode: '5411', // Exact 4-digit MCC issued by your bank/PSP
+  mode: 'merchant',
+  vpa: 'yourmerchant@okaxis',               // Registered merchant VPA from bank/PSP
+  payeeName: 'Your Registered Business Name', // Must match the registered business name EXACTLY
+  merchantCode: '5411',                     // Real 4-digit MCC issued for this VPA
   currency: 'INR',
   defaultNote: 'Order Payment',
-  bankName: 'ICICI Bank',
+  bankName: 'Axis Bank',
   provider: 'Google Pay for Business',
-  profileImage: '/payee-qr-reference.jpg', // Replace with your static merchant QR image
+  profileImage: '/payee-qr-reference.jpg',  // Update with your static merchant QR image
+  allowCustomAmount: true,
+  minAmount: 1,
+  maxAmount: 100000,
 };
 ```
 
-### Fallback Safety
-If `mode` is set to `'merchant'` but `merchantCode` is omitted or empty, the application logs a `console.error` and automatically falls back to `'personal'` behaviour (omitting `mc` from generated URIs).
-
----
-
-## 4. Lowest-Risk Setup Recommendation
-
-Even with a registered merchant VPA, **unsigned intent links with pre-filled amounts (`am`)** can still be treated more strictly by some PSP apps than QR scans.
-
-- **Lowest-risk setup:** Display your **static merchant QR** (issued by your bank/PSP's business app) and ask the payer to **enter the amount inside their UPI app**.
-- Keep the **"Pre-fill the amount"** toggle **OFF** by default so payers use either an amount-less intent, the static QR image, or manual VPA entry.
+### Rules & Runtime Behaviour in `'merchant'` Mode
+1. **`payeeName` (`pn`) must match the registered business name exactly** so payers see the exact name returned by their UPI app.
+2. **`merchantCode` (`mc`) must be the real 4-digit MCC** issued for that specific VPA. Never invent or guess an `mc`.
+3. When `mode: 'merchant'` and a valid `merchantCode` is present:
+   - `buildUpiUri` **always includes `mc`** and **automatically generates a unique alphanumeric `tr`** (≤ 35 chars) per payment attempt.
+4. If `mode: 'merchant'` is set **without** a valid `merchantCode`, `buildUpiUri` logs a `console.error` and automatically falls back to `'personal'` behaviour (omitting `mc` and auto-`tr`).

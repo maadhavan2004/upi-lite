@@ -9,9 +9,9 @@ export const MCC_REGEX = /^\d{4}$/;
 export interface UpiUriParams {
   amount?: string | number;
   note?: string;
-  includeAmount?: boolean; // default FALSE
+  includeAmount?: boolean; // default TRUE
   includeNote?: boolean;   // default FALSE
-  includeTr?: boolean;     // default FALSE
+  includeTr?: boolean;     // default: TRUE only in valid merchant mode
   tr?: string;
   payeeVpa?: string;
   payeeName?: string;
@@ -24,9 +24,11 @@ export interface UpiValidationResult {
   error?: string;
 }
 
+let trSequenceCounter = 0;
+
 /**
  * Checks whether a live keystroke amount string is permissible in the numeric input.
- * Allows empty string and intermediate decimal typing (e.g. "10.").
+ * Allows empty string and intermediate decimal typing (e.g. "50.").
  */
 export function isValidAmountString(val: string): boolean {
   if (val === '') return true;
@@ -48,6 +50,20 @@ export function sanitizeAmount(val: string | number): string {
     return '';
   }
   return num.toFixed(2);
+}
+
+/**
+ * Checks whether an amount fits both UPI spec bounds (0.01–100000) and configured min/max limits.
+ */
+export function isAmountWithinConfig(
+  val: string | number,
+  minAmount: number = PAYEE_CONFIG.minAmount ?? 0.01,
+  maxAmount: number = PAYEE_CONFIG.maxAmount ?? 100000
+): boolean {
+  const normalized = sanitizeAmount(val);
+  if (!normalized) return false;
+  const num = Number(normalized);
+  return num >= minAmount && num <= maxAmount;
 }
 
 /**
@@ -111,52 +127,58 @@ export function checkNoteValidity(note: string): UpiValidationResult {
 }
 
 /**
- * Generates a client-side unique transaction reference (alphanumeric, <= 35 chars).
+ * Generates a unique client-side transaction reference per payment attempt.
+ * Strictly alphanumeric and <= 35 characters.
  */
 export function generateClientTr(): string {
+  trSequenceCounter = (trSequenceCounter + 1) % 1679616; // 36^4
   const ts = Date.now().toString(36).toUpperCase();
+  const seq = trSequenceCounter.toString(36).toUpperCase().padStart(4, '0');
   const rand =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase()
-      : Math.random().toString(36).slice(2, 14).toUpperCase();
-  return `UPIL${ts}${rand}`.slice(0, 35);
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 10).toUpperCase()
+      : Math.random().toString(36).slice(2, 12).toUpperCase();
+  return `UPIL${ts}${seq}${rand}`.replace(/[^A-Z0-9]/g, '').slice(0, 35);
 }
 
 /**
- * Resolves effective merchantCode respecting PayeeConfig mode rules:
- * - In 'merchant' mode, if merchantCode is missing, logs console.error and falls back to personal behaviour (undefined).
+ * Resolves effective merchant mode and merchantCode:
+ * - In 'merchant' mode, if merchantCode is missing or invalid, logs console.error and falls back to personal behaviour.
  * - Never invents a merchantCode.
  */
-export function resolveEffectiveMerchantCode(config: Pick<PayeeConfig, 'mode' | 'merchantCode'>): string | undefined {
-  const mode: PayeeMode = config.mode ?? 'personal';
+export function resolvePayeeModeAndMc(config: Pick<PayeeConfig, 'mode' | 'merchantCode'>): {
+  effectiveMode: PayeeMode;
+  merchantCode?: string;
+} {
+  const requestedMode: PayeeMode = config.mode ?? 'personal';
   const rawMc = config.merchantCode?.trim();
 
-  if (mode === 'merchant') {
+  if (requestedMode === 'merchant') {
     if (!rawMc) {
       console.error(
-        '[UPI-Lite] PAYEE_CONFIG.mode is set to "merchant" but PAYEE_CONFIG.merchantCode is missing. Falling back to personal UPI behaviour (omitting mc).'
+        '[UPI-Lite] PAYEE_CONFIG.mode is set to "merchant" but PAYEE_CONFIG.merchantCode is missing. Falling back to personal UPI behaviour (omitting mc and auto-tr).'
       );
-      return undefined;
+      return { effectiveMode: 'personal', merchantCode: undefined };
     }
     if (!MCC_REGEX.test(rawMc)) {
       console.error(
-        `[UPI-Lite] PAYEE_CONFIG.merchantCode "${rawMc}" is not a valid 4-digit MCC. Falling back to personal UPI behaviour (omitting mc).`
+        `[UPI-Lite] PAYEE_CONFIG.merchantCode "${rawMc}" is not a valid 4-digit MCC. Falling back to personal UPI behaviour (omitting mc and auto-tr).`
       );
-      return undefined;
+      return { effectiveMode: 'personal', merchantCode: undefined };
     }
-    return rawMc;
+    return { effectiveMode: 'merchant', merchantCode: rawMc };
   }
 
   // Personal mode: emit mc only if explicitly configured with a valid 4-digit MCC
   if (rawMc && MCC_REGEX.test(rawMc)) {
-    return rawMc;
+    return { effectiveMode: 'personal', merchantCode: rawMc };
   }
 
-  return undefined;
+  return { effectiveMode: 'personal', merchantCode: undefined };
 }
 
 /**
- * Encodes a URI component and guarantees spaces become %20 (never +).
+ * Encodes a URI component with spaces strictly as %20 (never +).
  */
 function encodeUpiParam(value: string): string {
   return encodeURIComponent(value).replace(/\+/g, '%20');
@@ -166,26 +188,28 @@ function encodeUpiParam(value: string): string {
  * Constructs a validated `upi://pay` URI string.
  *
  * Defaults:
- * - includeAmount = false
+ * - includeAmount = true
  * - includeNote = false
- * - includeTr = false
+ * - includeTr = true only in effective merchant mode (false in personal mode)
  *
  * Parameter order: pa, pn, am?, cu, tn?, tr?, mc?
  */
-export function buildUniversalUpiUri(params: UpiUriParams = {}): string {
-  const includeAmount = params.includeAmount ?? false;
+export function buildUpiUri(params: UpiUriParams = {}): string {
+  const includeAmount = params.includeAmount ?? true;
   const includeNote = params.includeNote ?? false;
-  const includeTr = params.includeTr ?? false;
 
   const vpa = validateVpa(params.payeeVpa ?? PAYEE_CONFIG.vpa);
   const name = validatePayeeName(params.payeeName ?? PAYEE_CONFIG.payeeName);
   const currency = PAYEE_CONFIG.currency || 'INR';
 
-  const effectiveMode = params.mode ?? PAYEE_CONFIG.mode ?? 'personal';
-  const effectiveMc = resolveEffectiveMerchantCode({
-    mode: effectiveMode,
-    merchantCode: params.merchantCode !== undefined ? params.merchantCode : PAYEE_CONFIG.merchantCode,
+  const requestedMode = params.mode ?? PAYEE_CONFIG.mode ?? 'personal';
+  const requestedMc = params.merchantCode !== undefined ? params.merchantCode : PAYEE_CONFIG.merchantCode;
+  const { effectiveMode, merchantCode: effectiveMc } = resolvePayeeModeAndMc({
+    mode: requestedMode,
+    merchantCode: requestedMc,
   });
+
+  const includeTr = params.includeTr ?? (effectiveMode === 'merchant');
 
   const queryParts: string[] = [
     `pa=${encodeUpiParam(vpa)}`,
@@ -274,7 +298,7 @@ export const SUPPORTED_UPI_APPS: UpiAppOption[] = [
  * targeting a specific UPI app package.
  */
 export function buildAndroidIntentUri(packageName: string, params: UpiUriParams = {}): string {
-  const universalUri = buildUniversalUpiUri(params);
+  const universalUri = buildUpiUri(params);
   const queryString = universalUri.replace(/^upi:\/\/pay\?/, '');
   return `intent://pay?${queryString}#Intent;scheme=upi;package=${packageName};end`;
 }
@@ -292,10 +316,10 @@ export function buildAppTargetedUri(
 ): string {
   const app = SUPPORTED_UPI_APPS.find((item) => item.id === appId);
   if (!app) {
-    return buildUniversalUpiUri(params);
+    return buildUpiUri(params);
   }
 
-  const universalUri = buildUniversalUpiUri(params);
+  const universalUri = buildUpiUri(params);
   const queryString = universalUri.replace(/^upi:\/\/pay\?/, '');
 
   if (platform === 'android') {

@@ -1,11 +1,10 @@
 // src/components/DebugPanel.tsx
 import { useState } from 'react';
 import { Bug, Copy, Check, Download, ExternalLink, Plus } from 'lucide-react';
-import { PAYEE_CONFIG } from '../config/payee';
 import { isAndroidDevice, isIosDevice } from '../utils/deviceDetect';
 import {
   buildAndroidIntentUri,
-  buildUniversalUpiUri,
+  buildUpiUri,
   checkNoteValidity,
   sanitizeAmount,
   SUPPORTED_UPI_APPS,
@@ -70,8 +69,7 @@ function createDiagnosticPayload(params: {
  * Holds test results strictly in component state (no network calls, no backend).
  */
 export const DebugPanel = ({ amount, note }: DebugPanelProps) => {
-  const [useAm, setUseAm] = useState(false);
-  const [useTn, setUseTn] = useState(false);
+  const [useAm, setUseAm] = useState(true);
   const [target, setTarget] = useState<TargetVariant>('universal');
 
   const [outcome, setOutcome] = useState<OutcomeStatus>('works');
@@ -88,23 +86,19 @@ export const DebugPanel = ({ amount, note }: DebugPanelProps) => {
 
   const normalizedAmount = sanitizeAmount(amount) || '10.00';
   const trimmedNote = note.trim();
-  const validNote =
-    trimmedNote && checkNoteValidity(trimmedNote).valid
-      ? trimmedNote
-      : PAYEE_CONFIG.defaultNote || 'UPI Payment';
+  const hasValidNote = Boolean(trimmedNote && checkNoteValidity(trimmedNote).valid);
 
   const buildVariantUri = (variantTarget: TargetVariant): { uri: string; error?: string } => {
     try {
       const opts = {
         amount: useAm ? normalizedAmount : undefined,
-        note: useTn ? validNote : undefined,
+        note: hasValidNote ? trimmedNote : undefined,
         includeAmount: useAm,
-        includeNote: useTn,
-        includeTr: false,
+        includeNote: hasValidNote,
       };
 
       if (variantTarget === 'universal') {
-        return { uri: buildUniversalUpiUri(opts) };
+        return { uri: buildUpiUri(opts) };
       }
       return { uri: buildAndroidIntentUri(variantTarget, opts) };
     } catch (err) {
@@ -116,7 +110,7 @@ export const DebugPanel = ({ amount, note }: DebugPanelProps) => {
   };
 
   const activeBuild = buildVariantUri(target);
-  const variantLabel = `${useAm ? 'am' : 'no am'} × ${useTn ? 'tn' : 'no tn'} × ${
+  const variantLabel = `${useAm ? 'with am' : 'without am'} × ${
     target === 'universal' ? 'universal upi://' : target
   }`;
 
@@ -253,65 +247,35 @@ export const DebugPanel = ({ amount, note }: DebugPanelProps) => {
         </div>
       </div>
 
-      {/* Live Variant Radio Controls */}
+      {/* Variant Switcher: [with am | without am] × [universal | intent per package] */}
       <div className="space-y-3">
         <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-          Variant Controls
+          Variant Switcher
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {/* Amount radio */}
-          <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2">
-            <div className="font-semibold text-slate-300">Amount (`am`)</div>
-            <div className="flex items-center gap-4">
-              <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="radio"
-                  name="debug-am"
-                  checked={!useAm}
-                  onChange={() => setUseAm(false)}
-                  className="accent-amber-400"
-                />
-                <span>no am</span>
-              </label>
-              <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="radio"
-                  name="debug-am"
-                  checked={useAm}
-                  onChange={() => setUseAm(true)}
-                  className="accent-amber-400"
-                />
-                <span>am ({normalizedAmount})</span>
-              </label>
-            </div>
-          </div>
-
-          {/* Note radio */}
-          <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2">
-            <div className="font-semibold text-slate-300">Note (`tn`)</div>
-            <div className="flex items-center gap-4">
-              <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="radio"
-                  name="debug-tn"
-                  checked={!useTn}
-                  onChange={() => setUseTn(false)}
-                  className="accent-amber-400"
-                />
-                <span>no tn</span>
-              </label>
-              <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="radio"
-                  name="debug-tn"
-                  checked={useTn}
-                  onChange={() => setUseTn(true)}
-                  className="accent-amber-400"
-                />
-                <span className="truncate max-w-[140px]">tn ({validNote})</span>
-              </label>
-            </div>
+        <div className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 space-y-2">
+          <div className="font-semibold text-slate-300">Amount (`am`)</div>
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="radio"
+                name="debug-am"
+                checked={useAm}
+                onChange={() => setUseAm(true)}
+                className="accent-amber-400"
+              />
+              <span>with am ({normalizedAmount})</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="radio"
+                name="debug-am"
+                checked={!useAm}
+                onChange={() => setUseAm(false)}
+                className="accent-amber-400"
+              />
+              <span>without am</span>
+            </label>
           </div>
         </div>
 
@@ -489,7 +453,7 @@ export const DebugPanel = ({ amount, note }: DebugPanelProps) => {
       <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800">
         <button
           type="button"
-          onClick={handleCopyReport}
+          onClick={() => void handleCopyReport()}
           className="flex-1 min-w-[160px] py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
         >
           {copiedReport ? (

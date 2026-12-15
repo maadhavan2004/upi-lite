@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { X, Info, Check, Copy } from 'lucide-react';
 import { PAYEE_CONFIG } from '../config/payee';
-import { buildUniversalUpiUri, resolveEffectiveMerchantCode } from '../utils/upiBuilder';
+import { buildUpiUri, resolvePayeeModeAndMc, sanitizeAmount } from '../utils/upiBuilder';
 
 interface PayeeInfoModalProps {
   isOpen: boolean;
@@ -20,15 +20,19 @@ export const PayeeInfoModal = ({
   const [copied, setCopied] = useState(false);
   if (!isOpen) return null;
 
+  const normalizedAmount = sanitizeAmount(amount);
   let currentUri = '';
   let uriError: string | null = null;
   try {
-    currentUri = buildUniversalUpiUri({ amount, includeAmount });
+    currentUri = buildUpiUri({
+      amount: normalizedAmount || undefined,
+      includeAmount,
+    });
   } catch (err) {
     uriError = err instanceof Error ? err.message : 'Unable to build URI';
   }
 
-  const effectiveMc = resolveEffectiveMerchantCode(PAYEE_CONFIG);
+  const { effectiveMode, merchantCode } = resolvePayeeModeAndMc(PAYEE_CONFIG);
 
   const handleCopyUri = () => {
     if (!currentUri) return;
@@ -58,7 +62,7 @@ export const PayeeInfoModal = ({
         <div className="mt-4 space-y-3 text-xs text-slate-300">
           <div className="flex justify-between items-center py-1.5 border-b border-slate-800/60">
             <span className="text-slate-400">Mode</span>
-            <span className="font-mono text-slate-200">{PAYEE_CONFIG.mode}</span>
+            <span className="font-mono text-slate-200">{effectiveMode}</span>
           </div>
 
           <div className="flex justify-between items-center py-1.5 border-b border-slate-800/60">
@@ -86,7 +90,7 @@ export const PayeeInfoModal = ({
 
           <div className="flex justify-between items-center py-1.5 border-b border-slate-800/60">
             <span className="text-slate-400">Merchant Code (mc)</span>
-            <span className="font-mono text-slate-200">{effectiveMc || 'Not set (omitted)'}</span>
+            <span className="font-mono text-slate-200">{merchantCode || 'Not set (omitted)'}</span>
           </div>
 
           <div className="flex flex-col gap-1.5 pt-1">
